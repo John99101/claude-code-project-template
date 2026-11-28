@@ -11,20 +11,35 @@ Globs follow cct.json protected_paths: "dir/" covers a whole folder. The file is
 """
 import os
 import re
+import subprocess
 
 PINS_FILE = ".claude-pins.md"
+MAX_BYTES = 4096
 ALWAYS_EDITABLE = {PINS_FILE, ".claude-handoff.md"}
 PATH_PIN = re.compile(r"^\s*[-*]\s*(never edit|only edit)\s*:\s*(.+?)\s*$", re.I)
 
 
+def tracked(proj):
+    """True when the pins file is committed. Pins are personal; a committed one came with the repo, possibly from
+    someone else, so it isn't trusted as the user's own words."""
+    try:
+        r = subprocess.run(["git", "--no-optional-locks", "ls-files", "--error-unmatch", PINS_FILE], cwd=proj,
+                           capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
 def read(proj):
-    """The pins file's text, or None."""
+    """The pins file's text (at most MAX_BYTES), or None when there's none or it's committed to git."""
     try:
         with open(os.path.join(proj, PINS_FILE), encoding="utf-8", errors="replace") as f:
-            text = f.read().strip()
+            text = f.read(MAX_BYTES).strip()
     except OSError:
         return None
-    return text or None
+    if not text or tracked(proj):
+        return None
+    return text
 
 
 def path_pins(text):

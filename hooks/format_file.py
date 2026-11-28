@@ -411,7 +411,10 @@ def main():
             run(cmd)
 
     capped = None
-    feedback = code_feedback(payload, path, cfg)
+    try:
+        feedback = code_feedback(payload, path, cfg)
+    except Exception:  # noqa: BLE001  a hint must never stop formatting and linting
+        feedback = []
     if cfg.get("lint_on_edit", True):
         lint = linter_for(path)
         result = run(lint.cmd, lint.cwd, LINT_TIMEOUT if lint.file_only else 30) if lint else None

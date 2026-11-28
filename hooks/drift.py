@@ -13,9 +13,9 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 
 SECTIONS = ("commands", "before you say a task is done")
-SEPARATORS = {"&&", "||", ";", "|", "&"}
 NODE_RUNNERS = {"npm", "pnpm", "yarn", "bun"}
 SKIP = {"cd", "export", "env", "sudo", "time", "exec", "source", ".", "echo", "true", "false", "test", "["}
 PATH_PREFIX = re.compile(r"^(\.{1,2}[\\/]|/|[A-Za-z]:[\\/])")
@@ -70,27 +70,88 @@ def unquote(token):
     return token
 
 
+REDIRECT = re.compile(r"^(?:[<>]+[&|]?|&>>?|>&|<&)$")  # >, >>, <, <<, >&, &>, >|  (their target follows)
+SEPARATOR = re.compile(r"^[;&|()]+$")                  # ;  &&  ||  |  &  ( )
+WRAPPERS = {"sudo", "doas", "env", "nohup", "nice", "time", "command", "exec", "timeout", "stdbuf"}
+WRAPPER_VALUE_FLAGS = {"-u", "-g", "-n", "-s", "-k", "--signal", "--kill-after", "-C", "--chdir"}
+
+
+def tokens(command, posix):
+    """Shell-like tokens: operators such as ; && | > become their own tokens, even without spaces around them."""
+    lex = shlex.shlex(command, posix=posix, punctuation_chars=True)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    return list(lex)
+
+
 def segments(command, posix=None):
     """The simple commands in a command line, as token lists, or None if it can't be judged statically.
-    On Windows, backslashes are path separators, not escapes, so the command is split the Windows way."""
+    Redirects and their targets are dropped. On Windows, backslashes are path separators, not escapes, so the
+    command is split the Windows way."""
     if any(s in command for s in ("$(", "`", "${", "<(")):
         return None
     posix = os.name != "nt" if posix is None else posix
     try:
-        tokens = shlex.split(command, posix=posix)
+        toks = tokens(command, posix)
     except ValueError:
         return None
     if not posix:
-        tokens = [unquote(t) for t in tokens]
-    out, current = [], []
-    for t in tokens:
-        if t in SEPARATORS:
+        toks = [unquote(t) for t in toks]
+    out, current, skip = [], [], False
+    for t in toks:
+        if skip:
+            skip = False
+            continue
+        if REDIRECT.match(t):
+            if current and current[-1].isdigit():
+                current.pop()  # the file descriptor in 2>file
+            skip = True
+            continue
+        if SEPARATOR.match(t):
             out.append(current)
             current = []
-        else:
-            current.append(t)
+            continue
+        current.append(t)
     out.append(current)
     return [s for s in out if s]
+
+
+def program(token):
+    """A command's name for comparison: base name, lower-case, without .exe, .cmd or .bat."""
+    return re.sub(r"\.(exe|cmd|bat|ps1)$", "", os.path.basename(token.replace("\\", "/")).lower())
+
+
+def strip_wrappers(seg):
+    """The command inside env assignments and wrappers like sudo, env, timeout 5, nohup, nice -n 5."""
+    seg = list(seg)
+    while seg:
+        if ENV_ASSIGN.match(seg[0]):
+            seg = seg[1:]
+            continue
+        name = program(seg[0])
+        if name not in WRAPPERS:
+            break
+        seg = seg[1:]
+        while seg and (seg[0].startswith("-") or ENV_ASSIGN.match(seg[0])):
+            flag = seg.pop(0)
+            if flag in WRAPPER_VALUE_FLAGS and seg:
+                seg.pop(0)
+        if name == "timeout" and seg and re.match(r"^\d+(\.\d+)?[smhd]?$", seg[0]):
+            seg = seg[1:]
+    return seg
+
+
+def simple_commands(command, posix=None):
+    """[(program name, arguments)] for each simple command, wrappers stripped, or None if it can't be judged."""
+    parts = segments(command, posix)
+    if parts is None:
+        return None
+    out = []
+    for seg in parts:
+        seg = strip_wrappers(seg)
+        if seg:
+            out.append((program(seg[0]), seg[1:]))
+    return out
 
 
 def local_tool(cwd, proj, name):
@@ -234,6 +295,15 @@ def problem(command, proj, posix=None):
     return None
 
 
+def inside(path, root):
+    """True when path is root or within it (not a sibling like root-evil), case-insensitively on Windows."""
+    path, root = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:  # Windows: another drive
+        return False
+
+
 def md_sources(proj):
     """[(path, display name)]: CLAUDE.md and the Markdown files it imports with `@file.md` lines."""
     path, rel = claude_md(proj)
@@ -248,7 +318,7 @@ def md_sources(proj):
         imports = []
     for imp in imports[:5]:
         full = os.path.normpath(os.path.join(os.path.dirname(path), imp))
-        if os.path.isfile(full) and full.startswith(os.path.abspath(proj)):
+        if os.path.isfile(full) and inside(full, proj):
             sources.append((full, _rel(full, proj).replace(os.sep, "/")))
     return sources
 
@@ -266,17 +336,31 @@ def commands_to_check(cfg, proj):
     return to_check
 
 
-SPEC_PATH = re.compile(r"`([\w.@-]+(?:/[\w.@-]+)+|[\w-]+\.[A-Za-z]{1,5})`")
+CODE_EXT = ("py", "pyi", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "go", "rs", "java", "kt", "kts", "rb",
+            "php", "cs", "swift", "scala", "c", "h", "cc", "cpp", "hpp", "m", "vue", "svelte", "css", "scss", "html",
+            "sql", "sh", "ps1", "json", "yaml", "yml", "toml", "md", "proto", "graphql", "tf", "ex", "exs", "dart")
+SPEC_PATH = re.compile(r"`((?:[\w.@-]+/)*[\w@-][\w.@-]*\.(?:" + "|".join(CODE_EXT) + r"))`")
+
+
+def once_tracked(proj, path):
+    """True when git history has ever had this path: it existed and was removed or moved. A spec naming a file that
+    doesn't exist yet is a plan, not drift."""
+    try:
+        r = subprocess.run(["git", "--no-optional-locks", "log", "-1", "--format=%h", "--", path], cwd=proj,
+                           capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and bool(r.stdout.strip())
 
 
 def spec_problems(cfg, proj):
-    """[(path, spec, why)] for files named in specs' acceptance criteria that no longer exist."""
+    """[(path, spec, why)] for files named in specs' acceptance criteria that existed once and are now gone."""
     folder = os.path.join(proj, str(cfg.get("spec_dir") or "specs/"))
     try:
         names = sorted(n for n in os.listdir(folder) if n.endswith(".md"))
     except OSError:
         return []
-    found = []
+    found, looked = [], 0
     for name in names[:50]:
         try:
             with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
@@ -286,7 +370,10 @@ def spec_problems(cfg, proj):
         m = re.search(r"^##\s+Acceptance criteria\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S | re.I)
         rel = _rel(os.path.join(folder, name), proj).replace(os.sep, "/")
         for path in SPEC_PATH.findall(m.group(1) if m else ""):
-            if not os.path.exists(os.path.join(proj, path)):
+            if os.path.exists(os.path.join(proj, path)) or looked >= 20:
+                continue
+            looked += 1
+            if once_tracked(proj, path):
                 found.append((path, rel, "the file no longer exists"))
     return found
 

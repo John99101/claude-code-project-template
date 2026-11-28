@@ -4,6 +4,13 @@ All notable changes to this kit. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Fixed
+- **Commands are split like a shell does.** `;`, `&&` and `|` without spaces, and redirects like `> log.txt` or `2>&1`, confused the dependency, test and trifecta checks: `pip install requests; python run.py` looked up `run-py` on PyPI (and could block a valid command), while `npm i fooslop;ls` never checked `fooslop`. Wrappers like `sudo`, `env` and `timeout 5`, and `python3.11 -m pip`, are recognised too, and npm, pnpm and pip flags are told apart (`-w`, `-f`).
+- **The trifecta check catches the common ways data leaves:** `curl -d "$(cat .env)"`, `-sd`, `-XPOST`, `--data=…`, `curl.exe`, `wget --method=POST` and `gh api -X POST`; a Windows path like `C:\backup` is no longer taken for an `scp` host.
+- **No hook crashes on odd input** (a list, `null` or a non-object `tool_input`), so the guards can't fail open; the dependency check survives broken network replies and a corrupt cache, and stops looking things up after 18 s.
+- The test guard notices a whole test folder being deleted; the claim check counts only real check commands (not `ls tests/` or `cat build.log`) and no longer reports an existing skip as new when a test file is rewritten.
+- Spec drift only flags files that once existed (not identifiers like `req.body`, or files still to be written); `@` imports in `CLAUDE.md` can't reach a sibling folder; a committed `.claude-pins.md` is ignored and pins are capped at 4 KB; duplicate hints search at most 10 names per edit; a hint error no longer stops formatting and linting; `src/build/` counts as code in the batch check; the portability check no longer flags escapes like `'\n'` in hooks.
+
 ### Added
 - **Demo GIF** at the top of the README: setup, then a made-up package blocked, a skipped test caught and an unverified "tests pass" sent back. `.github/demo/make_demo.py` redraws it from the hooks' real output (needs Pillow; maintainers only). `--adopt` removes the folder from "Use this template" copies.
 

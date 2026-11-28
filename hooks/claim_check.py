@@ -10,10 +10,12 @@ At most once per turn, so it costs a little only when it catches something. Turn
 import json
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cct_config import defer_to_project, load_config, read_input  # noqa: E402
+from cct_config import defer_to_project, load_config, project_dir, read_input, relpath  # noqa: E402
+import drift  # noqa: E402
 import test_guard  # noqa: E402
 
 CLAIM = re.compile(
@@ -24,11 +26,44 @@ CLAIM = re.compile(
     r"|verified (?:that|it works|the fix)|everything (?:works|passes))\b", re.I)
 HEDGE = re.compile(r"(?:n't\b|\b(?:not|never|should|make sure|once|after you|if|whether|until|to verify|"
                    r"to check|please|you can|you could|try)\b|run `)", re.I)
-CHECK_COMMAND = re.compile(
-    r"\b(?:test|tests|pytest|jest|vitest|mocha|ava|tap|rspec|phpunit|tox|nox|unittest|ctest|"
-    r"go (?:test|vet|build)|cargo (?:test|build|check|clippy|nextest)|tsc|typecheck|type-check|mypy|pyright|"
-    r"ruff|eslint|biome|lint|build|make|just|gradle|gradlew|mvn|dotnet (?:test|build)|swift (?:test|build)|"
-    r"check|verify|done_gate\.py)\b", re.I)
+CHECK_COMMAND = re.compile(  # fallback for commands the splitter can't judge
+    r"\b(?:pytest|jest|vitest|mocha|rspec|phpunit|tox|nox|ctest|go (?:test|vet)|cargo (?:test|build|check|clippy|nextest)"
+    r"|tsc|mypy|pyright|ruff|eslint|biome|gradlew?|mvnw?|dotnet (?:test|build)|swift (?:test|build)|done_gate\.py)\b",
+    re.I)
+RUNNERS = {"pytest", "py.test", "tox", "nox", "jest", "vitest", "mocha", "ava", "tap", "rspec", "phpunit", "ctest",
+           "tsc", "mypy", "pyright", "ruff", "eslint", "biome", "flake8", "pylint", "black", "prettier", "gradle",
+           "gradlew", "mvn", "mvnw", "make", "just", "task", "nx", "turbo", "bazel", "deno", "rake", "mix", "phpstan"}
+SUBCOMMANDS = {"go": {"test", "vet", "build"}, "cargo": {"test", "build", "check", "clippy", "nextest"},
+               "dotnet": {"test", "build"}, "swift": {"test", "build"}, "bun": {"test"}, "deno": {"test", "check", "lint"}}
+CHECKY = re.compile(r"^(test|tests|lint|check|checks|typecheck|type-check|types|build|verify|ci|validate|e2e|spec)\b",
+                    re.I)
+RUN_PREFIX = {("uv", "run"), ("poetry", "run"), ("pdm", "run"), ("pipenv", "run"), ("hatch", "run"), ("pnpm", "exec"),
+              ("bundle", "exec")}
+
+
+def is_check(tool, args):
+    """True when a simple command runs tests, a linter, a type checker or a build."""
+    if tool in RUN_PREFIX_TOOLS and args:
+        if (tool, args[0]) in RUN_PREFIX and len(args) > 1:
+            return is_check(drift.program(args[1]), args[2:])
+    if tool in ("npx", "bunx", "pnpx", "dlx") and args:
+        return is_check(drift.program(args[0]), args[1:])
+    if re.match(r"^(python[\d.]*|py)$", tool) and args[:1] == ["-m"] and len(args) > 1:
+        return args[1] in ("pytest", "unittest", "mypy", "ruff", "pylint", "flake8", "tox", "nox", "black")
+    if tool in RUNNERS or tool.endswith("done_gate.py"):
+        return True
+    if tool in SUBCOMMANDS:
+        return bool(args) and args[0] in SUBCOMMANDS[tool]
+    if tool in ("npm", "pnpm", "yarn", "bun"):
+        script = args[1] if args[:1] in (["run"], ["run-script"]) and len(args) > 1 else (args[0] if args else "")
+        return bool(CHECKY.match(script))
+    if tool in ("bash", "sh", "pwsh", "powershell") and args:
+        tool = drift.program(args[0])
+    return bool(re.search(r"(test|check|lint|verify|build)", tool)) and bool(re.search(r"\.(sh|ps1|py|bat|cmd)$|^\.", tool))
+
+
+RUN_PREFIX_TOOLS = {t for t, _ in RUN_PREFIX}
+
 
 
 def content_blocks(entry):
@@ -75,9 +110,26 @@ def ran_a_check(turn):
             continue
         for b in content_blocks(entry):
             if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Bash", "PowerShell"):
-                if CHECK_COMMAND.search(str((b.get("input") or {}).get("command", ""))):
+                command = str((b.get("input") or {}).get("command", ""))
+                commands = drift.simple_commands(command)
+                if commands is None:
+                    if CHECK_COMMAND.search(command):
+                        return True
+                elif any(is_check(t, a) for t, a in commands):
                     return True
     return False
+
+
+def committed(path):
+    """The file's text in the last commit, or "" (new or untracked file, or no git)."""
+    proj = project_dir()
+    rel = relpath(path, proj).replace(os.sep, "/")
+    try:
+        r = subprocess.run(["git", "--no-optional-locks", "show", f"HEAD:{rel}"], cwd=proj, capture_output=True,
+                           timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
 
 
 def skipped_tests(turn):
@@ -94,6 +146,8 @@ def skipped_tests(turn):
             edits = tool_input.get("edits") if isinstance(tool_input.get("edits"), list) else [tool_input]
             old = "\n".join(str(e.get("old_string") or "") for e in edits if isinstance(e, dict))
             new = "\n".join(str(e.get("new_string") or e.get("content") or "") for e in edits if isinstance(e, dict))
+            if "content" in tool_input:  # a Write: compare with the committed version, not with nothing
+                old = committed(path)
             if test_guard.is_test_path(path) and test_guard.added_skip(old, new):
                 found.append(os.path.basename(path))
     return found

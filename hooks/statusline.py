@@ -14,10 +14,7 @@ import cct_config  # noqa: E402
 
 
 def main():
-    try:
-        info = json.load(sys.stdin)
-    except ValueError:
-        info = {}
+    info = cct_config.read_input()
     workspace = info.get("workspace") or {}
     cwd = workspace.get("current_dir") or info.get("cwd") or os.getcwd()
     proj = workspace.get("project_dir") or os.environ.get("CLAUDE_PROJECT_DIR") or cwd
