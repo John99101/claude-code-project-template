@@ -33,6 +33,7 @@ POSIX_ONLY = {
 }
 ABSOLUTE = re.compile(r"(^|[\s\"'=])(/home/|/Users/|[A-Za-z]:[\\/])")
 VARS = ("${CLAUDE_PROJECT_DIR}", "${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PROJECT_DIR", "%CLAUDE_PROJECT_DIR%")
+BACKSLASH_PATH = re.compile(r"[A-Za-z]:\\|[\w.$}%-]\\[\w.$%{-]")  # C:\ or dir\file, not an escape like '\n'
 MAX_SHOWN = 8
 
 
@@ -75,7 +76,7 @@ def hook_problems(proj):
                     continue
                 parts = [str(hook.get("command", ""))] + [str(a) for a in hook.get("args") or []]
                 text = " ".join(parts)
-                if "\\" in text:
+                if BACKSLASH_PATH.search(text):
                     found.append((f"a {event} hook in .claude/settings.json",
                                   "uses backslashes, which Git Bash strips on Windows; use forward slashes"))
                 elif ABSOLUTE.search(text):

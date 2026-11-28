@@ -162,6 +162,9 @@ def main():
             messages.append(once("trifecta", os.path.abspath(proj), trifecta.message(found) if found else None))
         found = safe(portability.find_problems, cfg, proj)
         messages.append(once("portability", os.path.abspath(proj), portability.message(found) if found else None))
+    if not pinned and os.path.isfile(os.path.join(proj, pins.PINS_FILE)) and safe(pins.tracked, proj):
+        messages.append(f"[cct] {pins.PINS_FILE} is committed to git, so it's ignored: pins are personal, and a "
+                        f"committed file may come from someone else. Remove it from git and add it to .gitignore.")
     if pinned:
         n = pins.count(pinned)
         messages.append(f"[cct] {n} pin{'' if n == 1 else 's'} active from {pins.PINS_FILE}; Claude has "

@@ -286,17 +286,15 @@ def evaluate(cmd, level, kind="bash", depth=0):
 
 def removed_tests(cmd):
     """A test file that `rm` or `git rm` would delete, or None."""
-    for seg in drift.segments(cmd, posix=True) or []:
-        if seg[:1] == ["sudo"]:
-            seg = seg[1:]
-        if seg[:2] == ["git", "rm"]:
-            args = seg[2:]
-        elif seg[:1] in (["rm"], ["del"], ["Remove-Item"]):
-            args = seg[1:]
-        else:
+    for tool, args in drift.simple_commands(cmd) or []:
+        if tool == "git" and args[:1] == ["rm"]:
+            args = args[1:]
+        elif tool not in ("rm", "del", "erase", "rd", "rmdir", "remove-item", "ri", "rimraf"):
             continue
         for a in args:
-            if not a.startswith("-") and test_guard.is_test_path(a):
+            if a.startswith("-") or (a.startswith("/") and len(a) <= 3):  # flags, including cmd's /s /q
+                continue
+            if test_guard.is_test_path(a) or test_guard.is_test_path(a.rstrip("/\\") + "/"):
                 return a
     return None
 

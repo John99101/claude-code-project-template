@@ -40,7 +40,7 @@ PY_DIST = {  # import name -> distribution name, where they differ
 DEFS = {
     "py": [r"^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(", r"^\s*class\s+([A-Za-z_]\w*)"],
     "js": [r"\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(",
-           r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::\s*[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>)",
+           r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)\n]{0,200}\)\s*(?::\s*[^=\n]{0,100})?=>|[A-Za-z_$][\w$]*\s*=>)",
            r"\bclass\s+([A-Za-z_$][\w$]*)"],
     "go": [r"^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*[\[(]"],
     "rs": [r"\bfn\s+([A-Za-z_]\w*)\s*[<(]"],
@@ -50,6 +50,7 @@ COMMON = {"main", "init", "setup", "teardown", "render", "handler", "handle", "c
           "string", "error", "close", "reset", "apply", "execute", "process", "callback", "wrapper", "inner",
           "helper", "setUp", "tearDown", "middleware", "loader", "action", "reducer", "fetchData", "getData"}
 MIN_NAME = 6
+MAX_SEARCHES = 10
 
 
 def lang(path):
@@ -145,8 +146,12 @@ def norm(name):
 def py_declared(proj):
     """Normalised distribution names from pyproject.toml and requirements*.txt, or None without either."""
     texts = []
+    try:
+        listing = os.listdir(proj)
+    except OSError:
+        return None
     for name in ["pyproject.toml", "setup.cfg", "setup.py"] + sorted(
-            f for f in os.listdir(proj) if re.match(r"requirements.*\.(txt|in)$", f)):
+            f for f in listing if re.match(r"requirements.*\.(txt|in)$", f)):
         try:
             with open(os.path.join(proj, name), encoding="utf-8", errors="replace") as f:
                 texts.append(f.read())
@@ -243,11 +248,13 @@ def duplicates(path, new, old, proj):
         return []
     added = defined_names(new, kind) - defined_names(old, kind)
     rel = relpath(path, proj).replace(os.sep, "/")
+    candidates = [n for n in sorted(added)
+                  if len(n) >= MIN_NAME and n not in COMMON and not n.startswith(("test", "Test", "_"))]
     found = []
-    for name in sorted(added):
-        if len(name) < MIN_NAME or name in COMMON or name.startswith(("test", "Test", "_")):
-            continue
+    for name in candidates[:MAX_SEARCHES]:  # one git grep each: keep the hook well inside its time limit
         hits = existing_definitions(name, rel, proj)
         if hits:
             found.append((name, hits))
-    return found[:3]
+            if len(found) == 3:
+                break
+    return found

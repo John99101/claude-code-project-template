@@ -112,25 +112,64 @@ def active(proj, script_dir):
     return found if all(found[leg] for leg in LEGS) else None
 
 
+CURL_VALUE = set("dFTXHoueAbcxwmKErYyzCDUQtPvhL")  # short curl flags that take a value: the rest is the value
+CURL_DATA = set("dFT")
+WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+RAW_OUTBOUND = re.compile(
+    r"\b(?:curl|wget)(?:\.exe)?\b(?=[^;&|]*?\s(?:-[a-zA-Z]*[dFT]|--data|--form|--upload-file|--json|--post-(?:data|file)"
+    r"|--body-(?:data|file)|-X\s*(?:POST|PUT|PATCH)|--request[ =]?(?:POST|PUT|PATCH)|--method[ =]?(?:POST|PUT|PATCH)))"
+    r"|\b(?:nc|ncat|netcat|socat)(?:\.exe)?\s", re.I)
+
+
+def curl_sends(args):
+    """True when curl arguments upload data or use a writing method, including -sd, -XPOST and --data=…"""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--"):
+            name, _, value = a.partition("=")
+            if name.startswith(("--data", "--form", "--json")) or name in ("--upload-file", "-T"):
+                return True
+            if name == "--request":
+                method = value or (args[i + 1] if i + 1 < len(args) else "")
+                if method.upper() in WRITE_METHODS:
+                    return True
+        elif a.startswith("-") and len(a) > 1:
+            for j, ch in enumerate(a[1:]):
+                if ch in CURL_DATA:
+                    return True
+                if ch == "X":
+                    method = a[j + 2:] or (args[i + 1] if i + 1 < len(args) else "")
+                    if method.upper() in WRITE_METHODS:
+                        return True
+                if ch in CURL_VALUE:
+                    break  # the rest of the cluster is this flag's value
+        i += 1
+    return False
+
+
 def outbound(command):
-    """A short description when the command sends data out of the machine, else None."""
-    for seg in drift.segments(command, posix=True) or []:
-        while seg and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", seg[0]):
-            seg = seg[1:]
-        if not seg:
-            continue
-        tool, args = os.path.basename(seg[0]).lower(), seg[1:]
+    """A short description when the command sends data out of the machine, else None. Commands the splitter can't
+    judge (with $(…), backticks or ${…}) are scanned as text, since that's how secrets usually get inlined."""
+    commands = drift.simple_commands(command, posix=True)
+    if commands is None:
+        m = RAW_OUTBOUND.search(command)
+        return f"{m.group(0).split()[0].lower()} sends data" if m else None
+    for tool, args in commands:
         flags = {a.split("=", 1)[0] for a in args if a.startswith("-")}
-        writes = any(a.upper() in ("POST", "PUT", "PATCH") for a in args)
-        if tool in OUTBOUND_FLAGS and flags & OUTBOUND_FLAGS[tool]:
-            return f"{tool} sends data"
-        if tool == "curl" and writes:
+        method = next((args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-X", "--method", "--request")), "")
+        if tool == "curl" and curl_sends(args):
             return "curl sends data"
+        if tool == "wget" and (flags & {"--post-data", "--post-file", "--body-data", "--body-file"}
+                               or any(a.upper().startswith("--METHOD=") and a.split("=", 1)[1].upper() in WRITE_METHODS
+                                      for a in args) or method.upper() in WRITE_METHODS):
+            return "wget sends data"
         if tool in ("nc", "ncat", "netcat", "socat"):
             return f"{tool} opens a raw connection"
-        if tool in ("scp", "rsync") and args and re.match(r"^[\w.-]+@?[\w.-]*:", args[-1]):
-            return f"{tool} copies files to another host"
-        if tool == "gh" and args[:1] == ["api"] and (flags & {"-f", "-F", "--field", "--raw-field", "--input"} or writes):
+        if tool in ("scp", "rsync") and args and re.match(r"^(?:[\w.-]+@)?[\w.-]{2,}:", args[-1]):
+            return f"{tool} copies files to another host"  # host:path, but not a Windows drive like C:\\
+        if tool == "gh" and args[:1] == ["api"] and (flags & {"-f", "-F", "--field", "--raw-field", "--input"}
+                                                    or method.upper() in WRITE_METHODS):
             return "gh api writes to GitHub"
     return None
 

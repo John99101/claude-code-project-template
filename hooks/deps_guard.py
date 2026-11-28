@@ -10,6 +10,7 @@ Lookups that fail (offline, private registry) let the install through. Results a
 nothing goes to Claude except the block or ask reason. Turn off with cct.json "dependency_check": false.
 """
 import datetime
+import http.client
 import json
 import os
 import re
@@ -21,9 +22,10 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cct_config import decide, defer_to_project, load_config, read_input, read_state, state_path, write_state  # noqa: E402
-from drift import segments  # noqa: E402
+from drift import simple_commands  # noqa: E402
 
 TIMEOUT = 3
+BUDGET = 18          # seconds for all lookups together; hooks.json gives the hook 25
 MAX_PACKAGES = 6
 CACHE_SECONDS = 86400
 NPM_MIN_WEEKLY = 50
@@ -32,9 +34,16 @@ MISSING, ERROR = "missing", "error"
 UA = {"User-Agent": "cct-kit-dependency-check", "Accept": "application/json"}
 
 NPM_ADD = {"npm": {"install", "i", "add", "isntall", "in"}, "pnpm": {"add"}, "yarn": {"add"}, "bun": {"add", "a"}}
-NPM_VALUE_FLAGS = {"--tag", "--prefix", "-C", "--cwd", "--filter", "-F", "--workspace", "-w"}
-PRIVATE_FLAGS = {"--registry", "-i", "--index-url", "--extra-index-url", "--index", "--default-index", "--find-links",
-                 "-f", "--git", "--path", "--source"}
+NPM_VALUE_FLAGS = {
+    "npm": {"--tag", "--prefix", "-w", "--workspace", "--save-prefix", "--omit", "--include"},
+    "pnpm": {"--filter", "-F", "-C", "--dir", "--config"},
+    "yarn": {"--cwd"},
+    "bun": {"--cwd", "--backend"},
+}
+NPM_PRIVATE = {"--registry"}
+PIP_PRIVATE = {"-i", "--index-url", "--extra-index-url", "--index", "--default-index", "--find-links", "-f",
+               "--source"}
+CARGO_PRIVATE = {"--git", "--path", "--registry", "--index"}
 PIP_VALUE_FLAGS = {"-r", "--requirement", "-c", "--constraint", "-e", "--editable", "-t", "--target", "--python",
                    "-p", "--group", "-G", "--optional", "--extra", "--prefix", "--root", "--platform",
                    "--python-version", "--implementation", "--abi", "--src", "--upgrade-strategy", "--only-binary",
@@ -44,16 +53,22 @@ CARGO_VALUE_FLAGS = {"-F", "--features", "--rename", "-p", "--package", "--manif
 LABEL = {"npm": "npm", "pypi": "PyPI", "crates": "crates.io"}
 
 
+DEADLINE = [time.monotonic() + BUDGET]
+
+
 def fetch(address):
-    """Parsed JSON, MISSING for a 404 (or a missing file under CCT_REGISTRY_BASE), or ERROR."""
+    """Parsed JSON, MISSING for a 404 (or a missing file under CCT_REGISTRY_BASE), or ERROR. Never raises."""
+    left = DEADLINE[0] - time.monotonic()
+    if left < 0.5:
+        return ERROR  # out of time: let the install through rather than stall the session
     try:
-        with urllib.request.urlopen(urllib.request.Request(address, headers=UA), timeout=TIMEOUT) as r:
+        with urllib.request.urlopen(urllib.request.Request(address, headers=UA), timeout=min(TIMEOUT, left)) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         return MISSING if e.code == 404 else ERROR
     except urllib.error.URLError as e:
         return MISSING if isinstance(e.reason, FileNotFoundError) else ERROR
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         return ERROR
 
 
@@ -148,14 +163,14 @@ def cargo_name(spec):
     return m.group(1) if m else None
 
 
-def packages_in(args, value_flags):
+def packages_in(args, value_flags, private):
     """Positional arguments, skipping flags and their values. None when a private registry or source is named."""
     out, skip = [], False
     for a in args:
         if skip:
             skip = False
             continue
-        if a.split("=", 1)[0] in PRIVATE_FLAGS:
+        if a.split("=", 1)[0] in private:
             return None
         if a.startswith("-"):
             skip = "=" not in a and a in value_flags
@@ -167,28 +182,26 @@ def packages_in(args, value_flags):
 def installs(command):
     """[(registry, name)] for the packages a command would add."""
     found = []
-    for seg in segments(command) or []:
-        while seg and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", seg[0]):
-            seg = seg[1:]
-        if seg and seg[0] == "sudo":
-            seg = seg[1:]
-        if not seg:
-            continue
-        tool = re.sub(r"\.(exe|cmd)$", "", os.path.basename(seg[0]).lower())
-        args = seg[1:]
-        if tool in ("python", "python3", "py") and args[:2] == ["-m", "pip"]:
+    for tool, args in simple_commands(command) or []:
+        if re.match(r"^(python[\d.]*|py)$", tool) and args[:2] == ["-m", "pip"]:
             tool, args = "pip", args[2:]
+        if re.match(r"^pip[\d.]*$", tool):
+            tool = "pip"
         if tool in NPM_ADD and args and args[0] in NPM_ADD[tool]:
-            found += [("npm", n) for n in map(npm_name, packages_in(args[1:], NPM_VALUE_FLAGS) or []) if n]
-        elif tool in ("pip", "pip3") and args[:1] == ["install"]:
-            found += [("pypi", n) for n in map(pypi_name, packages_in(args[1:], PIP_VALUE_FLAGS) or []) if n]
+            names = packages_in(args[1:], NPM_VALUE_FLAGS[tool], NPM_PRIVATE)
+            found += [("npm", n) for n in map(npm_name, names or []) if n]
+        elif tool == "pip" and args[:1] == ["install"]:
+            names = packages_in(args[1:], PIP_VALUE_FLAGS, PIP_PRIVATE)
+            found += [("pypi", n) for n in map(pypi_name, names or []) if n]
         elif tool == "uv" and (args[:1] == ["add"] or args[:2] == ["pip", "install"]):
             rest = args[1:] if args[0] == "add" else args[2:]
-            found += [("pypi", n) for n in map(pypi_name, packages_in(rest, PIP_VALUE_FLAGS) or []) if n]
+            found += [("pypi", n) for n in map(pypi_name, packages_in(rest, PIP_VALUE_FLAGS, PIP_PRIVATE) or []) if n]
         elif tool in ("poetry", "pdm", "pipx") and args[:1] in (["add"], ["install"]):
-            found += [("pypi", n) for n in map(pypi_name, packages_in(args[1:], PIP_VALUE_FLAGS) or []) if n]
+            names = packages_in(args[1:], PIP_VALUE_FLAGS, PIP_PRIVATE)
+            found += [("pypi", n) for n in map(pypi_name, names or []) if n]
         elif tool == "cargo" and args[:1] == ["add"]:
-            found += [("crates", n) for n in map(cargo_name, packages_in(args[1:], CARGO_VALUE_FLAGS) or []) if n]
+            names = packages_in(args[1:], CARGO_VALUE_FLAGS, CARGO_PRIVATE)
+            found += [("crates", n) for n in map(cargo_name, names or []) if n]
     unique = []
     for item in found:
         if item not in unique:
@@ -196,11 +209,20 @@ def installs(command):
     return unique[:MAX_PACKAGES]
 
 
+def fresh(entry, now):
+    """A cache entry that's well-formed and younger than a day (a hand-edited or corrupt one counts as a miss)."""
+    try:
+        return (isinstance(entry, dict) and isinstance(entry.get("r"), dict)
+                and now - float(entry.get("t", 0) or 0) < CACHE_SECONDS)
+    except (TypeError, ValueError):
+        return False
+
+
 def lookup(registry, name, cache):
     key = f"{registry}:{name}"
     hit = cache.get(key)
-    if isinstance(hit, dict) and time.time() - float(hit.get("t", 0) or 0) < CACHE_SECONDS:
-        return hit.get("r")
+    if fresh(hit, time.time()):
+        return hit["r"]
     result = CHECKS[registry](name)
     if result is not None:  # network errors aren't cached
         cache[key] = {"t": time.time(), "r": result}
@@ -209,7 +231,7 @@ def lookup(registry, name, cache):
 
 def judge(registry, name, result, min_age):
     """("deny" | "ask", reason) or None."""
-    if not result or result.get("ok"):
+    if not isinstance(result, dict) or result.get("ok"):
         return None
     where = LABEL[registry]
     if result.get("missing"):
@@ -235,7 +257,7 @@ def main():
     cfg = load_config()
     if str(cfg.get("guard_level", "standard")).lower() == "off" or not cfg.get("dependency_check", True):
         return
-    command = (read_input().get("tool_input") or {}).get("command") or ""
+    command = str((read_input().get("tool_input") or {}).get("command") or "")
     wanted = installs(command)
     if not wanted:
         return
@@ -245,10 +267,10 @@ def main():
         min_age = 30
     path = state_path("deps-cache")
     cache = read_state(path)
+    DEADLINE[0] = time.monotonic() + BUDGET
     verdicts = [v for v in (judge(r, n, lookup(r, n, cache), min_age) for r, n in wanted) if v]
     now = time.time()
-    write_state(path, {k: v for k, v in cache.items()
-                       if isinstance(v, dict) and now - float(v.get("t", 0) or 0) < CACHE_SECONDS})
+    write_state(path, {k: v for k, v in cache.items() if fresh(v, now)})
     denied = [reason for verdict, reason in verdicts if verdict == "deny"]
     if denied:
         decide("deny", "Blocked by cct dependency check: " + " ".join(denied))

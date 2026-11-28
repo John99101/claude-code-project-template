@@ -25,7 +25,8 @@ from cct_config import (defer_to_project, load_config, notify, project_dir, read
 LOCKFILES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock", "poetry.lock", "uv.lock",
              "Pipfile.lock", "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum", "npm-shrinkwrap.json"}
 NOT_REVIEWED = ["*.snap", "*/__snapshots__/*", "*.min.js", "*.min.css", "*.map", "*.lock", "*.pb.go", "*_pb2.py",
-                "*/generated/*", "*/__generated__/*", "dist/*", "build/*", "vendor/*", "*.svg", "*.png", "*.jpg"]
+                "*/generated/*", "*/__generated__/*", "*.svg", "*.png", "*.jpg"]
+ROOT_ONLY = ["dist/*", "build/*", "vendor/*"]  # at the top level only: src/build/x.py is real code
 
 
 def counted(rel, cfg):
@@ -34,6 +35,8 @@ def counted(rel, cfg):
         return False
     patterns = NOT_REVIEWED + [p.rstrip("/") + ("/*" if p.endswith("/") else "")
                                for p in cfg.get("protected_paths") or [] if isinstance(p, str)]
+    if any(fnmatch.fnmatch(rel, p) for p in ROOT_ONLY):
+        return False
     return not any(fnmatch.fnmatch(rel, p) or fnmatch.fnmatch("/" + rel, "*/" + p.lstrip("*/")) for p in patterns)
 
 
@@ -99,7 +102,10 @@ def main():
     lines, files = size
     path = state_path("batch", os.path.abspath(proj))
     level = lines // cap
-    seen = int(read_state(path).get("level", 0) or 0)
+    try:
+        seen = int(read_state(path).get("level", 0) or 0)
+    except (TypeError, ValueError):
+        seen = 0
     if level < 1:
         if seen:
             write_state(path, {"level": 0})
@@ -122,6 +128,9 @@ def main():
 if __name__ == "__main__":
     if "--size" in sys.argv[1:]:
         rest = [a for a in sys.argv[1:] if a != "--size"]
+        if rest and rest[0].startswith("-"):
+            print("the base must be a commit or range, like origin/main...HEAD")
+            sys.exit(2)
         found = diff_size(project_dir(), load_config(), rest[0] if rest else None)
         print("not a git repository" if found is None else f"{found[0]} lines in {found[1]} files")
         sys.exit(0 if found is not None else 1)

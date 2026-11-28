@@ -114,10 +114,17 @@ def defer_to_project(script_path):
 
 
 def read_input():
+    """The hook payload as a dict. Anything else (bad JSON, a list, null, unreadable stdin) becomes {}, and a
+    tool_input that isn't an object becomes {}, so no hook crashes, and no guard fails open, on odd input."""
     try:
-        return json.load(sys.stdin)
-    except ValueError:
+        data = json.load(sys.stdin)
+    except (ValueError, OSError, UnicodeDecodeError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    if not isinstance(data.get("tool_input", {}), dict):
+        data["tool_input"] = {}
+    return data
 
 
 def notify(*messages, context=None, event=None):

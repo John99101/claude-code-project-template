@@ -99,7 +99,7 @@ Tested rules for **Python, TypeScript/JavaScript, Go, Rust and Java/Kotlin**: id
 | `/commit` | Shows live status and recent log, writes a message in the project's style, commits. Never pushes. |
 | `/pr` | Pushes the branch and opens a pull request (GitLab: merge request) using the repo's PR template: summary, linked issues, and a test plan that ticks only the checks that actually ran. Shows the draft first. Never merges. |
 | `/pin` | Pins a constraint for the current task in `.claude-pins.md` (gitignored): free text like "don't change the public API", or `never edit: <globs>` / `only edit: <globs>`. Pins go back into Claude's context at every session start and after compaction, and the file guard blocks edits that break a path pin. `/pin list`, `/pin remove <n>`, `/pin clear`. |
-| `/spec <feature>` | Writes `specs/<feature>.md` (goal, Given/When/Then behaviour, acceptance criteria, non-goals, open questions), waits for your OK, then builds test-first against it. `/pr` repeats the criteria with their state, and the drift check flags criteria that name files that no longer exist. Folder: `spec_dir`. |
+| `/spec <feature>` | Writes `specs/<feature>.md` (goal, Given/When/Then behaviour, acceptance criteria, non-goals, open questions), waits for your OK, then builds test-first against it. `/pr` repeats the criteria with their state, and the drift check flags criteria that name files that existed once (in git history) and are now gone; files still to be written aren't flagged. Folder: `spec_dir`. |
 | `/tidy [path]` | Proposes 3–7 small, behaviour-preserving cleanups for the code you just changed (duplication, names, nesting, dead code), applies the ones you pick one at a time with tests in between, and commits each as `tidy: …`, separate from feature work. |
 | `/learn on\|off` | Learning mode, stored between markers in `CLAUDE.local.md` (or `~/.claude/CLAUDE.md` with `everywhere`): Claude explains the concept behind each change, lets you guess a bug's cause first, leaves one or two `TODO(you)` parts, and ends a task with one question. Costs a little more per turn. |
 | `/handoff` | Writes `.claude-handoff.md`: goal, what's done, what's in progress, decisions, open questions, next steps. The next session shows a notice; `/handoff resume` picks it up. The file is personal and gitignored. |
@@ -165,7 +165,7 @@ Agents run in a **separate context window**, so a long exploration or review doe
 Models sometimes invent package names that sound right, and the same invented names come back again and again, so attackers register them with malicious code ("slopsquatting"). Two checks catch them:
 
 - **Before an install** (`deps_guard.py`): each package is looked up on npm, PyPI or crates.io. One that doesn't exist is blocked. One that's younger than `dependency_min_age_days` or has very few downloads needs your OK, with the facts shown. Private registries (`--registry`, `--index-url`), paths and git URLs aren't checked, a lookup that fails lets the install through, and results are cached for a day. The lookup sends only the package name, with a generic User-Agent.
-- **After an edit** (`format_file.py`): imports this edit added that no `package.json`, `pyproject.toml` or `requirements*.txt` declares are pointed out to Claude, so a made-up import is caught even when nothing gets installed.
+- **After an edit** (`format_file.py`): imports this edit added that no `package.json`, `pyproject.toml` or `requirements*.txt` declares are pointed out to Claude, so a made-up import is caught even when nothing gets installed. (For Python files this needs Python 3.10 or newer to tell the standard library apart; on 3.8 and 3.9 only JavaScript and TypeScript imports are checked.)
 
 Both are on by default; `"dependency_check": false` turns them off.
 
@@ -179,7 +179,7 @@ Simon Willison's warning: an agent that can read private data, read content an a
 
 #### Pins
 
-Constraints you give mid-task ("only touch the billing module", "don't change the public API") get lost when a long conversation is compacted. `/pin` writes them to `.claude-pins.md`. The session-start hook adds them to Claude's context at every start and after every compaction (the only text the kit adds to Claude's context on its own, and only what you pinned), and `protect_files.py` blocks edits that break a `never edit:` or `only edit:` pin.
+Constraints you give mid-task ("only touch the billing module", "don't change the public API") get lost when a long conversation is compacted. `/pin` writes them to `.claude-pins.md`. The session-start hook adds them to Claude's context at every start and after every compaction (the only text the kit adds to Claude's context on its own, and only what you pinned), and `protect_files.py` blocks edits that break a `never edit:` or `only edit:` pin. The file is capped at 4 KB, and a pins file that's committed to git is ignored (with a notice): pins are personal, and a committed one may come from someone else.
 
 #### Notices at session start
 

@@ -3,6 +3,7 @@
 user pinned with /pin ("never edit:", "only edit:"), and asks before touching lockfiles and CI, and before edits that
 weaken tests (skips, removed test cases or assertions, changed expected values; see test_guard.py)."""
 import fnmatch
+import re
 import os
 import sys
 
@@ -43,8 +44,9 @@ def protected_match(rel, patterns):
 
 def check_pins(rel_slash, rel):
     """Path pins from .claude-pins.md: the user set them for this task, so they block rather than ask."""
-    if rel_slash in pins.ALWAYS_EDITABLE or rel_slash == ".." or rel_slash.startswith("../"):
-        return
+    if (rel_slash in pins.ALWAYS_EDITABLE or rel_slash == ".." or rel_slash.startswith("../")
+            or os.path.isabs(rel) or re.match(r"^[A-Za-z]:", rel_slash)):
+        return  # outside the project (on Windows, possibly another drive): pins don't apply
     never, only = pins.path_pins(pins.read(project_dir()))
     hit = protected_match(rel_slash, never)
     if hit:
