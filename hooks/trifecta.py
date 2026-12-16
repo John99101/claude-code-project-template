@@ -68,11 +68,16 @@ def same_dir(a, b):
 
 def mcp_servers(proj):
     names = set(read_json(os.path.join(proj, ".mcp.json")).get("mcpServers") or {})
-    user = read_json(os.path.join(os.path.expanduser("~"), ".claude.json"))
-    names |= set(user.get("mcpServers") or {})
-    for path, settings in (user.get("projects") or {}).items():
-        if isinstance(settings, dict) and same_dir(path, proj):
-            names |= set(settings.get("mcpServers") or {})
+    # the user config is ~/.claude.json; with CLAUDE_CONFIG_DIR set it may live in that folder instead: read both
+    candidates = [os.path.join(os.path.expanduser("~"), ".claude.json")]
+    if os.environ.get("CLAUDE_CONFIG_DIR", "").strip():
+        candidates.append(os.path.join(home_claude(), ".claude.json"))
+    for candidate in dict.fromkeys(candidates):
+        user = read_json(candidate)
+        names |= set(user.get("mcpServers") or {})
+        for path, settings in (user.get("projects") or {}).items():
+            if isinstance(settings, dict) and same_dir(path, proj):
+                names |= set(settings.get("mcpServers") or {})
     return sorted(names)
 
 

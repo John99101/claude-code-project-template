@@ -3,7 +3,9 @@
 
 Teams that mix Claude Code, Cursor, Copilot, Codex or Gemini end up with an instructions file per tool, and they
 drift: a build command changes in one and nobody updates the others. Here AGENTS.md is the single source:
-- CLAUDE.md imports it with a line `@AGENTS.md` (Claude Code doesn't read AGENTS.md on its own);
+- CLAUDE.md imports it with a line `@AGENTS.md`. Claude Code reads AGENTS.md by itself only while no CLAUDE.md,
+  .claude/CLAUDE.md or CLAUDE.local.md exists; once one does, it reads that file instead, and AGENTS.md only through
+  the import (and some sessions can't read AGENTS.md directly at all);
 - the files for the tools in cct.json "agent_files" are generated from it, with a header saying so.
 
     python3 agent_files.py --check   # exit 1 and list what's out of date (for CI)
@@ -56,12 +58,16 @@ def problems(proj, cfg):
     if source is None:
         return []
     found = []
-    claude = read(os.path.join(proj, "CLAUDE.md"))
-    if claude is None:
-        claude = read(os.path.join(proj, ".claude", "CLAUDE.md"))
-    if claude is not None and not IMPORT.search(claude):
-        found.append(("Claude Code doesn't read AGENTS.md, and CLAUDE.md doesn't import it",
-                      "add a line `@AGENTS.md` to CLAUDE.md"))
+    # Any of these makes Claude Code read it instead of AGENTS.md (see the "AGENTS.md" section of its memory docs).
+    present = {name: text for name, text in (
+        ("CLAUDE.md", read(os.path.join(proj, "CLAUDE.md"))),
+        (".claude/CLAUDE.md", read(os.path.join(proj, ".claude", "CLAUDE.md"))),
+        ("CLAUDE.local.md", read(os.path.join(proj, "CLAUDE.local.md"))),
+    ) if text is not None}
+    if present and not any(IMPORT.search(text) for text in present.values()):
+        names = " and ".join(present)
+        found.append((f"{names} exists, so Claude Code reads it instead of AGENTS.md, and nothing imports AGENTS.md",
+                      "add a line `@AGENTS.md` to CLAUDE.md (create it if needed)"))
     stale = [NAMES[t] for t in targets(cfg) if read(os.path.join(proj, TARGETS[t])) != generated(t, source)]
     if stale:
         found.append((f"the {' and '.join(stale)} instructions are out of date with AGENTS.md",

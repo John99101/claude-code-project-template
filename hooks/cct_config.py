@@ -23,6 +23,7 @@ DEFAULTS = {
     "env_check": True,              # session start: stale installs, .env keys, runtime versions (no credits)
     "team_notice": True,            # session start: teammates changed CLAUDE.md, .claude/ or .mcp.json (no credits)
     "statusline_cost": True,        # status line shows the session's cost as Claude Code reports it
+    "statusline_context": True,     # status line shows how full the context is, and suggests /handoff when nearly full
     "dependency_check": True,       # installs: package must exist and not be brand new; edits: imports declared
     "dependency_min_age_days": 30,  # younger packages need the user's OK
     "claim_check": True,            # "tests pass" in the final reply needs a test command in that turn
@@ -53,6 +54,11 @@ def relpath(path, start):
 
 
 def home_claude():
+    """Claude Code's config folder: $CLAUDE_CONFIG_DIR when it's set (Claude Code then stops using ~/.claude), else
+    ~/.claude."""
+    custom = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    if custom:
+        return os.path.abspath(os.path.expanduser(custom))
     return os.path.join(os.path.expanduser("~"), ".claude")
 
 
@@ -127,7 +133,7 @@ def read_input():
     return data
 
 
-def notify(*messages, context=None, event=None):
+def notify(*messages, context=None, event=None, extra=None):
     """Show a message to the user only. A hook's systemMessage isn't added to Claude's context, so it costs nothing.
     `context` (with `event`, e.g. "SessionStart") is added to Claude's context instead; it costs tokens, so only text
     the user chose to give Claude goes there, such as their pins."""
@@ -135,8 +141,11 @@ def notify(*messages, context=None, event=None):
     out = {}
     if text:
         out["systemMessage"] = text
-    if context and event:
-        out["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": context}
+    if event and (context or extra):
+        out["hookSpecificOutput"] = {"hookEventName": event}
+        if context:
+            out["hookSpecificOutput"]["additionalContext"] = context
+        out["hookSpecificOutput"].update(extra or {})
     if out:
         print(json.dumps(out))
 

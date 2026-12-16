@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Status line: model · folder (branch) · session cost · guard level · setup state.
+"""Status line: model · folder (branch) · session cost · context used · guard level · setup state.
 
 Registered as "statusLine" in settings.json. Claude Code passes session info as JSON on stdin, including the session's
-cost as it estimates it (cost.total_cost_usd). Hide the cost with cct.json "statusline_cost": false.
+cost as it estimates it (cost.total_cost_usd) and how full the context is (context_window.used_percentage, counted
+against the auto-compact window). Models get less reliable as the context fills ("context rot"), so from
+CONTEXT_HINT percent on the status line suggests /handoff and a fresh session. Hide the cost with cct.json
+"statusline_cost": false and the context with "statusline_context": false.
 """
 import json
 import os
@@ -11,6 +14,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cct_config  # noqa: E402
+
+CONTEXT_HINT = 80  # percent of the auto-compact window
 
 
 def main():
@@ -35,6 +40,10 @@ def main():
     cost = (info.get("cost") or {}).get("total_cost_usd")
     if cfg.get("statusline_cost", True) and isinstance(cost, (int, float)) and not isinstance(cost, bool):
         parts.append(f"${cost:.2f}" if cost < 100 else f"${cost:.0f}")
+    window = info.get("context_window")
+    used = window.get("used_percentage") if isinstance(window, dict) else None
+    if cfg.get("statusline_context", True) and isinstance(used, (int, float)) and not isinstance(used, bool):
+        parts.append(f"ctx {used:.0f}%" + (" · /handoff?" if used >= CONTEXT_HINT else ""))
     parts.append(f"guard {cfg.get('guard_level', 'standard')}")
 
     pending = (os.path.exists(os.path.join(proj, ".claude", "cct-pending"))

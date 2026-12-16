@@ -4,7 +4,20 @@ All notable changes to this kit. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+- **Skill commands are guarded.** The shell guard also runs on `PreSkillShellCommand`, for the commands a skill runs while it loads, which bypassed it before. Those can't ask for approval, so what the guard would ask about is refused there and can be run as a normal command.
+- **Subfolder briefs are checked.** When Claude loads a monorepo package's `CLAUDE.md` or `AGENTS.md` (`InstructionsLoaded`), its commands are checked from the package folder, along with the `AGENTS.md` import and portability; you see the result when Claude finishes its turn.
+- **Checks re-run when files change.** A changed lockfile, `.env` or runtime version file re-runs the environment check, and a `git pull`, merge or rebase re-runs the team-change notice (`FileChanged`), during the session instead of at the next start.
+- **Context in the status line:** `ctx 63%` (Claude Code's `used_percentage`), and from 80% a `/handoff?` hint, since models get less reliable as the context fills. `"statusline_context": false` hides it.
+
+### Changed
+- **The shell and file guards fail closed** (`onFailure: block`): if a guard can't run, the command or edit is blocked instead of let through. The registry lookup for packages stays fail-open, so installs work offline.
+- **Requires Claude Code 2.1.332 or newer** for the new hook events.
+- The `AGENTS.md` notice now matches Claude Code: it reads `AGENTS.md` itself while no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` exists, so the import is needed once one does. `CLAUDE.local.md` (which `/learn` writes) now counts too.
+- Hook matchers no longer name `MultiEdit`, which isn't a Claude Code tool any more.
+
 ### Fixed
+- **`CLAUDE_CONFIG_DIR` is respected.** With it set, Claude Code stops using `~/.claude`, but device installs, `cct.json`, preferences and state still went there. They now follow the variable.
 - **Commands are split like a shell does.** `;`, `&&` and `|` without spaces, and redirects like `> log.txt` or `2>&1`, confused the dependency, test and trifecta checks: `pip install requests; python run.py` looked up `run-py` on PyPI (and could block a valid command), while `npm i fooslop;ls` never checked `fooslop`. Wrappers like `sudo`, `env` and `timeout 5`, and `python3.11 -m pip`, are recognised too, and npm, pnpm and pip flags are told apart (`-w`, `-f`).
 - **The trifecta check catches the common ways data leaves:** `curl -d "$(cat .env)"`, `-sd`, `-XPOST`, `--data=…`, `curl.exe`, `wget --method=POST` and `gh api -X POST`; a Windows path like `C:\backup` is no longer taken for an `scp` host.
 - **No hook crashes on odd input** (a list, `null` or a non-object `tool_input`), so the guards can't fail open; the dependency check survives broken network replies and a corrupt cache, and stops looking things up after 18 s.

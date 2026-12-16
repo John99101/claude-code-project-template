@@ -326,11 +326,17 @@ def main():
         return
     kind = "ps" if data.get("tool_name") == "PowerShell" else "bash"
     decision, reason = evaluate(cmd, level, kind)
-    if decision != ALLOW:
-        decide(decision, reason)
-    extra = extra_checks(cfg, cmd)
-    if extra:
-        decide(*extra)
+    if decision == ALLOW:
+        decision, reason = extra_checks(cfg, cmd) or (ALLOW, "")
+    if decision == ALLOW:
+        return
+    if data.get("hook_event_name") == "PreSkillShellCommand" and decision == ASK:
+        # a skill's injected command runs while the skill loads, where nobody can be asked: refuse it, so it can be
+        # run afterwards as a normal tool call, which asks
+        decision = DENY
+        reason += (" This came from a skill as it loaded, where it can't ask for approval, so it didn't run; run it "
+                   "as a normal command to approve it.")
+    decide(decision, reason)
 
 
 if __name__ == "__main__":
