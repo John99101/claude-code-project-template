@@ -134,13 +134,15 @@ Agents run in a **separate context window**, so a long exploration or review doe
 |---|---|---|
 | `session_start.py` | Session start | Tells **you** what needs attention (see [notices](#notices-at-session-start)): unfinished setup, drifted commands, stale installs, teammates' config changes, a lethal trifecta, portability problems, a waiting handoff, and (opt-in) a new kit version. Claude never sees these, so they cost nothing. The one thing it adds to Claude's context is your own [pins](#pins). |
 | `deps_guard.py` | Before every shell command | Looks up each package an install would add (npm, pnpm, yarn, bun, pip, uv, poetry, pdm, cargo) in its registry. Blocks names that don't exist; asks before packages younger than `dependency_min_age_days` (30) or barely downloaded. See [made-up packages](#made-up-packages). |
-| `guard_bash.py` | Before every shell command | Blocks destructive commands, asks before risky ones (see [§7](#7-the-safety-model)). Also asks before deleting test files, and, when the [lethal trifecta](#the-lethal-trifecta) is present, before commands that send data out. |
+| `guard_bash.py` | Before every shell command | Blocks destructive commands, asks before risky ones (see [§7](#7-the-safety-model)). Also asks before deleting test files, and, when the [lethal trifecta](#the-lethal-trifecta) is present, before commands that send data out. The same guard checks the shell commands a skill runs while it loads (`PreSkillShellCommand`); those can't ask for approval, so anything it would ask about is refused there and can be run afterwards as a normal command. If the guard itself fails (Python missing or broken), the command is blocked rather than let through (`onFailure: block`). |
 | `protect_files.py` | Before every file edit | Blocks edits to secrets, git internals, `protected_paths` and paths your [pins](#pins) rule out; asks before lockfiles, CI and edits that [weaken tests](#test-guard). |
 | `format_file.py` | After every file edit | Formats the file with *your project's* formatter, then lints it. **Lint problems go straight back to Claude**, which fixes them before moving on instead of finding them later at `/check`. To keep credits in check, a file that still has problems after `lint_max_repeats` reports in a row (default 3) isn't reported again in that session, and you're told. If the project configures a formatter or linter that isn't installed, you're told once per session instead of the step being skipped silently. It also points Claude to [undeclared imports](#made-up-packages) and [functions that already exist](#duplicate-hints). |
 | `batch_check.py` | When Claude finishes a turn | When uncommitted changes pass `batch_max_lines` (300; lockfiles, snapshots and generated files excluded), tells you to commit the finished part. With `"batch_nudge": "claude"`, Claude is told too and proposes a commit point. `--size [base]` prints the count `/pr` uses. |
 | `claim_check.py` | When Claude finishes a turn | If the final reply claims tests pass, a build works or something was verified, but no test, lint, build or type-check command ran in that turn, sends Claude back once to run it or correct the claim. |
 | `done_gate.py` | When Claude finishes a turn | Off until `done_gate.commands` is set. If Claude changed files in the turn, runs those commands (your done checklist) and **sends a failure back to Claude**, which keeps working instead of saying it's done. See [the done gate](#the-done-gate) below. |
-| `statusline.py` | Status line | `Opus · my-app (main) · $0.42 · guard standard · setup done`. The cost is Claude Code's own estimate for the session; hide it with `"statusline_cost": false`. |
+| `instructions_check.py` | When Claude loads a subfolder's `CLAUDE.md` or `AGENTS.md`, and when it finishes a turn | Checks a monorepo package's brief like the root one (drifted commands, run from the package folder; an `AGENTS.md` that isn't imported; portability) and shows the result to you when Claude finishes its turn. |
+| `file_changed.py` | When a lockfile, `.env`, a runtime version file or `.git/ORIG_HEAD` changes | Re-runs the environment check, or after a `git pull`, merge or rebase the team-change notice, during the session instead of only at the next start. |
+| `statusline.py` | Status line | `Opus · my-app (main) · $0.42 · ctx 63% · guard standard · setup done`. The cost is Claude Code's own estimate for the session; `ctx` is how full the context is, and from 80% on it suggests `/handoff` and a fresh session, since models get less reliable as the context fills. Hide them with `"statusline_cost": false` and `"statusline_context": false`. |
 
 #### The done gate
 
@@ -190,10 +192,11 @@ These go to you as a message in the terminal. Claude never sees them, so they us
 - **Environment check:** the lockfile changed since the last install (`node_modules`, `.venv`) or nothing is installed yet; `.env` is missing or lacks keys that `.env.example` lists (only key names are read, never values); or `node`/`python` doesn't match `.nvmrc`, `.node-version`, `engines` or `.python-version`. Off with `"env_check": false`.
 - **Team changes:** commits by others since your last session changed `CLAUDE.md`, `.claude/` or `.mcp.json`. It names the files and authors and gives the `git diff` command to see them. Off with `"team_notice": false`.
 - **Handoff:** a `.claude-handoff.md` from `/handoff` is waiting. Run `/handoff resume`.
-- **AI tools disagree:** `AGENTS.md` exists but `CLAUDE.md` doesn't import it (Claude Code doesn't read `AGENTS.md` on its own), or the generated Copilot, Cursor or Gemini files are out of date. See [one file for every AI tool](#one-file-for-every-ai-tool).
+- **AI tools disagree:** `AGENTS.md` exists, but a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` doesn't import it (once one of those exists, Claude Code reads it instead of `AGENTS.md`), or the generated Copilot, Cursor or Gemini files are out of date. See [one file for every AI tool](#one-file-for-every-ai-tool).
 - **Portability** (when `team_platforms` includes `windows`): commands in `CLAUDE.md`, `AGENTS.md` or `done_gate` that only work in POSIX shells (`rm -rf`, `cp`, `export`, `FOO=1 cmd`, `./x.sh`), hooks in `settings.json` with backslashes or one machine's absolute paths, and shell scripts with CRLF line endings or no `.gitattributes` rule keeping them LF.
 - **Lethal trifecta:** your MCP servers and allowed tools give Claude private data, untrusted content and a way to send data out. See [the lethal trifecta](#the-lethal-trifecta).
 - **Pins active:** how many pins `.claude-pins.md` holds, as a reminder that they're in force.
+- **Mid-session:** a changed lockfile, `.env` or runtime version file re-runs the environment check, and a `git pull`, merge or rebase re-runs the team-change notice (`file_changed.py`). A subfolder's `CLAUDE.md` or `AGENTS.md` is checked when Claude first loads it, and the result is shown when Claude finishes its turn (`instructions_check.py`).
 - **Missing tools** (from `format_file.py`): the project configures ruff, prettier, eslint, biome, golangci-lint and so on, but the tool isn't installed, so edits skip it.
 - **Update notice** (opt-in, script installs only): see [§11](#11-updating-customising-and-removing).
 
@@ -333,6 +336,7 @@ Beyond single commands, the kit guards against the ways agents typically go wron
 | `env_check` | `true` | Session-start notice for stale installs, missing `.env` keys and wrong runtime versions (shown to you only) |
 | `team_notice` | `true` | Session-start notice when teammates changed `CLAUDE.md`, `.claude/` or `.mcp.json` (shown to you only) |
 | `statusline_cost` | `true` | Show the session's cost in the status line |
+| `statusline_context` | `true` | Show how full the context is, and suggest `/handoff` from 80% |
 | `dependency_check` | `true` | Look packages up before installs, and point out undeclared imports. See [made-up packages](#made-up-packages). |
 | `dependency_min_age_days` | `30` | Packages younger than this need your OK |
 | `claim_check` | `true` | Send Claude back when it claims a check it didn't run |
@@ -349,6 +353,8 @@ Beyond single commands, the kit guards against the ways agents typically go wron
 | `done_gate` | `{"commands": [], "timeout": 120, "attempts": 3}` | Commands that must pass before Claude finishes a turn that changed files. Empty turns it off. Uses credits when a check fails. See [the done gate](#the-done-gate). |
 
 To turn off the status line, remove `statusLine` from `settings.json` (or answer "No" during setup).
+
+If you set `CLAUDE_CONFIG_DIR`, Claude Code stops using `~/.claude`, and so does the kit: every `~/.claude` path in this guide then means that folder (device installs, `cct.json`, saved preferences, state).
 
 **Files the kit creates**
 
@@ -493,6 +499,8 @@ GitHub pauses scheduled workflows in a public repository after 60 days without a
 | No setup reminder appears | Restart Claude Code after installing; hooks load at session start. Check that `.claude/cct-pending` exists and `python3` is on your `PATH`. Or just run `/setup`. The reminder is a message to you; Claude doesn't bring it up itself. |
 | `/setup` or other skills don't appear | Restart Claude Code. Check the files are in `.claude/skills/` (project) or `~/.claude/skills/` (device). |
 | A hook error appears on every tool call | Run the hook by hand: `echo '{"tool_input":{"command":"ls"}}' \| python3 .claude/hooks/guard_bash.py`. The usual cause is `python3` missing. |
+| Every shell command or edit is blocked with "failed; blocking because onFailure is block" | The shell and file guards fail closed, so a guard that can't run blocks instead of letting everything through. Install or fix Python 3.8+ (`python3 --version`). To get going before that, remove the `"onFailure": "block"` lines from the kit's hooks in `.claude/settings.json`, or disable the plugin with `/plugin`. |
+| A dialog about an unknown hook event at startup | The kit uses `PreSkillShellCommand`, `InstructionsLoaded` and `FileChanged`, which need Claude Code 2.1.332 or newer. Update Claude Code (`claude update`). |
 | The guard blocks something you need | Run the command yourself in a terminal, or lower `guard_level` in `.claude/cct.json`. |
 | Files aren't formatted or linted | The hook only uses tools already installed in the project or on `PATH` (it tells you when a configured one is missing), ESLint only runs when the project has an ESLint config, and Go and Rust files are only linted inside a `go.mod` or `Cargo.toml` project. A first `cargo clippy` run that has to build dependencies can exceed the hook's time limit and is skipped silently; later runs are fast. Install the tool, or turn the step off in `cct.json`. |
 | Every turn ends with a long test run | The done gate runs after any turn with edits. Keep only fast checks in `done_gate.commands` (lint, unit tests) and leave slow ones to `/check` or CI. |

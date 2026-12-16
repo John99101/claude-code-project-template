@@ -133,8 +133,10 @@ def main():
     proj = project_dir()
     pinned = safe(pins.read, proj)
     context = pins.context(pinned) if pinned else None
+    git_dir = os.path.join(proj, ".git")
+    watch = {"watchPaths": [os.path.join(git_dir, "ORIG_HEAD")]} if os.path.isdir(git_dir) else None
     if payload.get("source", "startup") not in ("startup", "resume"):
-        notify(context=context, event="SessionStart")  # /clear and compaction: only the pins come back
+        notify(context=context, event="SessionStart", extra=watch)  # /clear and compaction: only the pins come back
         return
     prune_state()
     messages = []
@@ -170,7 +172,7 @@ def main():
         messages.append(f"[cct] {n} pin{'' if n == 1 else 's'} active from {pins.PINS_FILE}; Claude has "
                         f"{'it' if n == 1 else 'them'}. /pin clear removes them.")
     messages.append(safe(update_check.notice, __file__, cfg))
-    notify(*messages, context=context, event="SessionStart")
+    notify(*messages, context=context, event="SessionStart", extra=watch)  # watch: file_changed.py after a pull
 
 
 if __name__ == "__main__":

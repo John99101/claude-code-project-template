@@ -96,7 +96,7 @@ On Windows, in PowerShell: `.\install.ps1 --project C:\code\my-app` (or `py -3 i
 
 </details>
 
-> **Requirements:** Claude Code and Python 3.8+ (the hooks use only the standard library). Tested on every push on **Linux, macOS and Windows**.
+> **Requirements:** Claude Code 2.1.332 or newer and Python 3.8+ (the hooks use only the standard library). Tested on every push on **Linux, macOS and Windows**.
 
 ## What setup looks like
 

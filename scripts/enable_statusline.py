@@ -23,7 +23,7 @@ def main():
     parser.add_argument("--force", action="store_true", help="replace a status line that isn't the kit's")
     parser.add_argument("--disable", action="store_true", help="remove the kit's status line")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--settings", default=str(Path.home() / ".claude" / "settings.json"), help=argparse.SUPPRESS)
+    parser.add_argument("--settings", default=str(kitlib.claude_dir() / "settings.json"), help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if "${" in args.data_dir:

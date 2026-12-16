@@ -341,7 +341,7 @@ def main():
         adopt(args.dry_run)
         return
     if args.glob:
-        inst = Install("global", Path.home() / ".claude", args.dry_run)
+        inst = Install("global", kitlib.claude_dir(), args.dry_run)  # $CLAUDE_CONFIG_DIR when it's set
     else:
         target = Path(args.project).expanduser().resolve()
         if not target.is_dir():

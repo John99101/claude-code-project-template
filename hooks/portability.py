@@ -42,9 +42,10 @@ def wanted(cfg):
     return os.name == "nt" or (isinstance(platforms, list) and "windows" in [str(p).lower() for p in platforms])
 
 
-def command_problems(cfg, proj):
+def command_problems(cfg, proj, pairs=None):
+    """Problems in [(command, where it's written)], by default the project's own commands."""
     found = []
-    for command, where in drift.commands_to_check(cfg, proj):
+    for command, where in (drift.commands_to_check(cfg, proj) if pairs is None else pairs):
         for seg in drift.segments(command, posix=True) or []:
             if seg and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", seg[0]):
                 found.append((f"`{command}` in {where}", "`NAME=value cmd` only works in POSIX shells; use "
