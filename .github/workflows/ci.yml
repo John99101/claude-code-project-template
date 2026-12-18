@@ -24,7 +24,7 @@ jobs:
           python-version: "3.12"
 
       - name: Run tests
-        run: python tests/test_kit.py -v
+        run: python -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Lint and try the macOS/Linux launcher
         if: runner.os != 'Windows'
