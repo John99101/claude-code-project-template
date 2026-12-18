@@ -42,19 +42,24 @@ def protected_match(rel, patterns):
     return None
 
 
-def check_pins(rel_slash, rel):
-    """Path pins from .claude-pins.md: the user set them for this task, so they block rather than ask."""
-    if (rel_slash in pins.ALWAYS_EDITABLE or rel_slash == ".." or rel_slash.startswith("../")
-            or os.path.isabs(rel) or re.match(r"^[A-Za-z]:", rel_slash)):
-        return  # outside the project (on Windows, possibly another drive): pins don't apply
-    never, only = pins.path_pins(pins.read(project_dir()))
+def pins_apply(rel_slash, rel):
+    return not (rel_slash in pins.ALWAYS_EDITABLE or rel_slash == ".." or rel_slash.startswith("../")
+                or os.path.isabs(rel) or re.match(r"^[A-Za-z]:", rel_slash))
+
+
+def pin_decision(rel_slash, rel, rules):
+    """Path pins from .claude-pins.md, when the caller supplied them."""
+    if rules is None or not pins_apply(rel_slash, rel):
+        return None
+    never, only = rules
     hit = protected_match(rel_slash, never)
     if hit:
-        decide("deny", f"Blocked by a pin: the user said never to edit '{hit}' (in .claude-pins.md). Tell the user "
-                       "if the task needs it; they can change the pin with /pin.")
+        return ("deny", f"Blocked by a pin: the user said never to edit '{hit}' (in .claude-pins.md). Tell the user "
+                        "if the task needs it; they can change the pin with /pin.")
     if only and not protected_match(rel_slash, only):
-        decide("deny", f"Blocked by a pin: the user said to only edit {', '.join(only)} (in .claude-pins.md), and "
-                       f"{rel} is outside that. Tell the user if the task needs it; they can widen it with /pin.")
+        return ("deny", f"Blocked by a pin: the user said to only edit {', '.join(only)} (in .claude-pins.md), and "
+                        f"{rel} is outside that. Tell the user if the task needs it; they can widen it with /pin.")
+    return None
 
 
 def edit_texts(tool_input, path):
@@ -73,51 +78,84 @@ def edit_texts(tool_input, path):
     return old, str(tool_input.get("content") or "")
 
 
-def check_tests(cfg, tool_input, path, rel_slash, level):
+def check_tests(cfg, tool_input, path, rel_slash, level, delete):
     if not cfg.get("test_guard", True) or not test_guard.is_test_path(rel_slash):
-        return
+        return None
+    if delete:
+        return ("deny" if level == "strict" else "ask", "cct test guard: this patch deletes a test file.")
     why = test_guard.problem(rel_slash, *edit_texts(tool_input, path))
     if why:
-        decide("deny" if level == "strict" else "ask",
-               f"cct test guard: this edit to {rel_slash} {why}. If the test is wrong, say why; if the code is wrong, "
-               "fix the code.")
+        return ("deny" if level == "strict" else "ask",
+                f"cct test guard: this edit to {rel_slash} {why}. If the test is wrong, say why; if the code is wrong, "
+                "fix the code.")
+    return None
+
+
+def relative_path(path, proj):
+    try:
+        return os.path.relpath(os.path.abspath(path), proj)
+    except ValueError:
+        return path
+
+
+def path_decision(name, rel, rel_slash, cfg):
+    parts = rel_slash.split("/")
+    if (name == ".env" or name.startswith(".env.")) and name not in SECRET_OK:
+        return ("deny", f"Blocked by cct guard: {name} holds secrets. Edit it yourself, or use .env.example for templates.")
+    if any(fnmatch.fnmatch(name, p) for p in SECRET_PATTERNS) or "secrets" in parts:
+        return "deny", f"Blocked by cct guard: {rel} looks like a key or secret file."
+    if ".git" in parts:
+        return "deny", "Blocked by cct guard: don't edit git internals directly; use git commands."
+    pattern = protected_match(rel_slash, cfg.get("protected_paths"))
+    if pattern:
+        return ("deny", f"Blocked by cct guard: {rel} matches protected path '{pattern}' in cct.json. "
+                        "Regenerate it with its tool, or edit it yourself.")
+    return None
+
+
+def check(path, tool_input, cfg, proj, *, pin_rules=None, delete=False):
+    """Return a file policy verdict without printing it or altering process state.
+
+    Callers supply pin rules explicitly. For a tool writing the full file, the
+    current text is read only if necessary to check whether a test is weakened.
+    """
+    level = str(cfg.get("guard_level", "standard")).lower()
+    if not path or level == "off":
+        return None
+    name = os.path.basename(path)
+    rel = relative_path(path, proj)
+    rel_slash = rel.replace("\\", "/")
+    parts = rel_slash.split("/")
+    result = path_decision(name, rel, rel_slash, cfg)
+    if result:
+        return result
+    result = pin_decision(rel_slash, rel, pin_rules) or check_tests(cfg, tool_input, path, rel_slash, level, delete)
+    if result:
+        return result
+
+    if cfg.get("protect_lockfiles", True) and name in LOCKFILES:
+        return ("ask", f"cct guard: {name} is generated by the package manager. Prefer running it instead of editing by hand. Confirm to continue.")
+    if len(parts) >= 3 and parts[0] == ".github" and parts[1] == "workflows":
+        return "ask", f"cct guard: {rel} changes CI. Confirm to continue."
+    return None
 
 
 def main():
     if defer_to_project(__file__):
         return
     cfg = load_config()
-    level = str(cfg.get("guard_level", "standard")).lower()
-    if level == "off":
+    if str(cfg.get("guard_level", "standard")).lower() == "off":
         return
     tool_input = read_input().get("tool_input") or {}
     path = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
     if not path:
         return
-    name = os.path.basename(path)
-    try:
-        rel = os.path.relpath(os.path.abspath(path), project_dir())
-    except ValueError:
-        rel = path
-    parts = rel.replace("\\", "/").split("/")
-
-    if (name == ".env" or name.startswith(".env.")) and name not in SECRET_OK:
-        decide("deny", f"Blocked by cct guard: {name} holds secrets. Edit it yourself, or use .env.example for templates.")
-    if any(fnmatch.fnmatch(name, p) for p in SECRET_PATTERNS) or "secrets" in parts:
-        decide("deny", f"Blocked by cct guard: {rel} looks like a key or secret file.")
-    if ".git" in parts:
-        decide("deny", "Blocked by cct guard: don't edit git internals directly; use git commands.")
-    pattern = protected_match("/".join(parts), cfg.get("protected_paths"))
-    if pattern:
-        decide("deny", f"Blocked by cct guard: {rel} matches protected path '{pattern}' in cct.json. "
-                       "Regenerate it with its tool, or edit it yourself.")
-    check_pins("/".join(parts), rel)
-    check_tests(cfg, tool_input, path, "/".join(parts), level)
-
-    if cfg.get("protect_lockfiles", True) and name in LOCKFILES:
-        decide("ask", f"cct guard: {name} is generated by the package manager. Prefer running it instead of editing by hand. Confirm to continue.")
-    if len(parts) >= 3 and parts[0] == ".github" and parts[1] == "workflows":
-        decide("ask", f"cct guard: {rel} changes CI. Confirm to continue.")
+    proj = project_dir()
+    rel = relative_path(path, proj)
+    rules = pins.path_pins(pins.read(proj)) if pins_apply(rel.replace("\\", "/"), rel) else None
+    result = check(path, tool_input, cfg, proj, pin_rules=rules)
+    if result:
+        decide(*result)
 
 
 if __name__ == "__main__":

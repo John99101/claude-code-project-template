@@ -55,10 +55,12 @@ Claude Code can learn all of this through `CLAUDE.md`, rules, settings, hooks, s
 
 ## Use with Codex
 
-The base kit also installs into a single Codex project or for your user account.
-Run `python3 install.py --tool codex --project /path/to/repo` or
+The kit installs shared guidance, eight Codex skills, four generated agents,
+and reviewable shell/edit guards into a project or user account. Run
+`python3 install.py --tool codex --project /path/to/repo` or
 `python3 install.py --tool codex --global`. Add `--dry-run` to preview.
-See the [Codex guide](docs/CODEX.md) for what is installed, hook trust, and updates.
+See the [Codex guide](docs/CODEX.md) for hook trust, the optional project-only
+Stop check, updates, and what is not ported. Claude remains the default.
 
 ## Quick start
 

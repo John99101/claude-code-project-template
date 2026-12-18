@@ -35,7 +35,9 @@ GITIGNORE_LINES = [".claude/settings.local.json", "CLAUDE.local.md", ".claude-ha
 # The kit's own development files, removed by --adopt from a "Use this template" copy.
 DEV_FILES = ["install.py", "install.sh", "install.ps1", "scripts", "templates", "rule-packs", "skills", "agents",
              "rules", "hooks", ".claude-plugin", "tests/test_kit.py", "tests/eval_setup.py",
-             "tests/eval_questions.py", "tests/test_codex.py", "tests/fixtures",
+             "tests/eval_questions.py", "tests/test_codex.py", "tests/test_codex_content.py",
+             "tests/test_codex_lifecycle.py", "tests/test_codex_review_guards.py",
+             "tests/test_codex_review_snapshot.py", "tests/fixtures",
              ".github/workflows/ci.yml", ".github/workflows/eval-setup.yml", ".github/workflows/mcp-catalog.yml",
              ".github/workflows/release.yml", ".github/ISSUE_TEMPLATE", ".github/pull_request_template.md",
              ".github/social-preview", ".github/demo",

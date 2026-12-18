@@ -5,12 +5,17 @@ All notable changes to this kit. The format follows [Keep a Changelog](https://k
 ## [Unreleased]
 
 ### Added
+- **Optional Codex install** for a project or user account: shared guidance, eight skills, four generated agents and reviewed shell/edit hooks. The project-only Stop check uses an explicit untracked local command.
 - **Skill commands are guarded.** The shell guard also runs on `PreSkillShellCommand`, for the commands a skill runs while it loads, which bypassed it before. Those can't ask for approval, so what the guard would ask about is refused there and can be run as a normal command.
 - **Subfolder briefs are checked.** When Claude loads a monorepo package's `CLAUDE.md` or `AGENTS.md` (`InstructionsLoaded`), its commands are checked from the package folder, along with the `AGENTS.md` import and portability; you see the result when Claude finishes its turn.
 - **Checks re-run when files change.** A changed lockfile, `.env` or runtime version file re-runs the environment check, and a `git pull`, merge or rebase re-runs the team-change notice (`FileChanged`), during the session instead of at the next start.
 - **Context in the status line:** `ctx 63%` (Claude Code's `used_percentage`), and from 80% a `/handoff?` hint, since models get less reliable as the context fills. `"statusline_context": false` hides it.
 
 ### Changed
+- Codex guards warn by default on review-required actions; the project kit config can instead silence or deny them. Hard denials remain denials when the guard is enabled.
+- Codex hook commands verify a short-loader trust chain; a changed file pauses kit checks with a warning instead of locking out tool calls.
+- Codex guidance snapshots expand safe in-project Claude imports and refresh untouched copies on update.
+- CI runs the full unittest discovery command on Ubuntu, macOS and Windows, including Codex installer and hook tests.
 - **The shell and file guards fail closed** (`onFailure: block`): if a guard can't run, the command or edit is blocked instead of let through. The registry lookup for packages stays fail-open, so installs work offline.
 - **Requires Claude Code 2.1.332 or newer** for the new hook events.
 - The `AGENTS.md` notice now matches Claude Code: it reads `AGENTS.md` itself while no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` exists, so the import is needed once one does. `CLAUDE.local.md` (which `/learn` writes) now counts too.

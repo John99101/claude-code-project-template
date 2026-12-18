@@ -12,6 +12,7 @@ import time
 
 DEFAULTS = {
     "guard_level": "standard",      # off | standard | strict
+    "codex_ask": "warn",             # Codex only: warn | deny | allow
     "format_on_edit": True,
     "lint_on_edit": True,           # sends lint problems to Claude, whose fixes use credits...
     "lint_max_repeats": 3,          # ...so a file stops reporting after this many reports in a row (0: no cap)
@@ -71,11 +72,12 @@ def _read_json(path):
         return {}
 
 
-def load_config():
+def load_config(project=None, *, include_project=True):
     """Defaults, then ~/.claude/cct.json, then <project>/.claude/cct.json."""
     cfg = dict(DEFAULTS)
     cfg.update(_read_json(os.path.join(home_claude(), "cct.json")))
-    cfg.update(_read_json(os.path.join(project_dir(), ".claude", "cct.json")))
+    if include_project:
+        cfg.update(_read_json(os.path.join(project if project is not None else project_dir(), ".claude", "cct.json")))
     return cfg
 
 
