@@ -4,17 +4,17 @@ All notable changes to this kit. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+## [2.2.1.3] - 2026-12-18
+
 ### Added
-- **Optional Codex install** for a project or user account: shared guidance, eight skills, four generated agents and reviewed shell/edit hooks. The project-only Stop check uses an explicit untracked local command.
+- **Codex support:** `install.py --tool codex --project DIR` (or `--global`) installs `AGENTS.md`, eight skills, four agents generated from `agents/`, and the kit's shell and file guards as Codex hooks. Without an `AGENTS.md`, it becomes a copy of `CLAUDE.md` with its in-project imports. Actions the guards would ask about warn by default (`codex_ask`: `warn`, `deny` or `allow`); hard blocks stay blocks. The hook commands check a hash, so a changed kit file pauses the guards with a warning instead of running unverified code. An optional, untracked local Stop check can run your tests. Based on #19 by @Playmaxx; see `docs/CODEX.md`.
 - **Skill commands are guarded.** The shell guard also runs on `PreSkillShellCommand`, for the commands a skill runs while it loads, which bypassed it before. Those can't ask for approval, so what the guard would ask about is refused there and can be run as a normal command.
 - **Subfolder briefs are checked.** When Claude loads a monorepo package's `CLAUDE.md` or `AGENTS.md` (`InstructionsLoaded`), its commands are checked from the package folder, along with the `AGENTS.md` import and portability; you see the result when Claude finishes its turn.
 - **Checks re-run when files change.** A changed lockfile, `.env` or runtime version file re-runs the environment check, and a `git pull`, merge or rebase re-runs the team-change notice (`FileChanged`), during the session instead of at the next start.
 - **Context in the status line:** `ctx 63%` (Claude Code's `used_percentage`), and from 80% a `/handoff?` hint, since models get less reliable as the context fills. `"statusline_context": false` hides it.
+- **Demo GIF** at the top of the README: setup, then a made-up package blocked, a skipped test caught and an unverified "tests pass" sent back. `.github/demo/make_demo.py` redraws it from the hooks' real output (needs Pillow; maintainers only). `--adopt` removes the folder from "Use this template" copies.
 
 ### Changed
-- Codex guards warn by default on review-required actions; the project kit config can instead silence or deny them. Hard denials remain denials when the guard is enabled.
-- Codex hook commands verify a short-loader trust chain; a changed file pauses kit checks with a warning instead of locking out tool calls.
-- Codex guidance snapshots expand safe in-project Claude imports and refresh untouched copies on update.
 - CI runs the full unittest discovery command on Ubuntu, macOS and Windows, including Codex installer and hook tests.
 - **The shell and file guards fail closed** (`onFailure: block`): if a guard can't run, the command or edit is blocked instead of let through. The registry lookup for packages stays fail-open, so installs work offline.
 - **Requires Claude Code 2.1.332 or newer** for the new hook events.
@@ -28,9 +28,6 @@ All notable changes to this kit. The format follows [Keep a Changelog](https://k
 - **No hook crashes on odd input** (a list, `null` or a non-object `tool_input`), so the guards can't fail open; the dependency check survives broken network replies and a corrupt cache, and stops looking things up after 18 s.
 - The test guard notices a whole test folder being deleted; the claim check counts only real check commands (not `ls tests/` or `cat build.log`) and no longer reports an existing skip as new when a test file is rewritten.
 - Spec drift only flags files that once existed (not identifiers like `req.body`, or files still to be written); `@` imports in `CLAUDE.md` can't reach a sibling folder; a committed `.claude-pins.md` is ignored and pins are capped at 4 KB; duplicate hints search at most 10 names per edit; a hint error no longer stops formatting and linting; `src/build/` counts as code in the batch check; the portability check no longer flags escapes like `'\n'` in hooks.
-
-### Added
-- **Demo GIF** at the top of the README: setup, then a made-up package blocked, a skipped test caught and an unverified "tests pass" sent back. `.github/demo/make_demo.py` redraws it from the hooks' real output (needs Pillow; maintainers only). `--adopt` removes the folder from "Use this template" copies.
 
 ## [2.2.1.2] - 2026-11-27
 
@@ -169,7 +166,8 @@ All notable changes to this kit. The format follows [Keep a Changelog](https://k
 - MCP catalog: GitHub, Atlassian (Jira/Confluence), Slack, Postgres, SQLite, Playwright, Context7.
 - Test suite and CI on Linux and macOS.
 
-[Unreleased]: https://github.com/John99101/claude-code-project-template/compare/v2.2.1.2...HEAD
+[Unreleased]: https://github.com/John99101/claude-code-project-template/compare/v2.2.1.3...HEAD
+[2.2.1.3]: https://github.com/John99101/claude-code-project-template/releases/tag/v2.2.1.3
 [2.2.1.2]: https://github.com/John99101/claude-code-project-template/releases/tag/v2.2.1.2
 [2.2.1.1]: https://github.com/John99101/claude-code-project-template/releases/tag/v2.2.1.1
 [2.2.1]: https://github.com/John99101/claude-code-project-template/releases/tag/v2.2.1
