@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
+import install_codex  # noqa: E402
 import kitlib  # noqa: E402
 import merge_settings  # noqa: E402
 
@@ -34,11 +35,13 @@ GITIGNORE_LINES = [".claude/settings.local.json", "CLAUDE.local.md", ".claude-ha
 # The kit's own development files, removed by --adopt from a "Use this template" copy.
 DEV_FILES = ["install.py", "install.sh", "install.ps1", "scripts", "templates", "rule-packs", "skills", "agents",
              "rules", "hooks", ".claude-plugin", "tests/test_kit.py", "tests/eval_setup.py",
-             "tests/eval_questions.py", "tests/fixtures",
+             "tests/eval_questions.py", "tests/test_codex.py", "tests/test_codex_content.py",
+             "tests/test_codex_lifecycle.py", "tests/test_codex_review_guards.py",
+             "tests/test_codex_review_snapshot.py", "tests/fixtures",
              ".github/workflows/ci.yml", ".github/workflows/eval-setup.yml", ".github/workflows/mcp-catalog.yml",
              ".github/workflows/release.yml", ".github/ISSUE_TEMPLATE", ".github/pull_request_template.md",
              ".github/social-preview", ".github/demo",
-             "docs/GUIDE.md", "CHANGELOG.md", "CONTRIBUTING.md", "VERSION", "INSTALL.md", "LICENSE", "README.md"]
+             "docs/GUIDE.md", "docs/CODEX.md", "CHANGELOG.md", "CONTRIBUTING.md", "VERSION", "INSTALL.md", "LICENSE", "README.md"]
 
 
 def sha256(path):
@@ -335,7 +338,12 @@ def main():
     action.add_argument("--update", action="store_true")
     action.add_argument("--uninstall", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--tool", choices=("claude", "codex"), default="claude",
+                        help="which coding assistant to configure (default: claude)")
     args = parser.parse_args()
+    if args.tool == "codex":
+        install_codex.run(args)
+        return
 
     if args.adopt:
         adopt(args.dry_run)

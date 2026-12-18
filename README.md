@@ -53,6 +53,15 @@ Claude Code can learn all of this through `CLAUDE.md`, rules, settings, hooks, s
 | A teammate changes the rules and nobody notices | **Session notices** flag teammates' config changes, stale installs, missing `.env` keys and outdated commands |
 | Every new repo starts from zero | Your answers are **remembered**, so the next project only asks what's new |
 
+## Use with Codex
+
+The kit installs shared guidance, eight Codex skills, four generated agents,
+and reviewable shell/edit guards into a project or user account. Run
+`python3 install.py --tool codex --project /path/to/repo` or
+`python3 install.py --tool codex --global`. Add `--dry-run` to preview.
+See the [Codex guide](docs/CODEX.md) for hook trust, the optional project-only
+Stop check, updates, and what is not ported. Claude remains the default.
+
 ## Quick start
 
 **Plugin** (easiest). In Claude Code:
